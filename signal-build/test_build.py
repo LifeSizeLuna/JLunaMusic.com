@@ -41,7 +41,8 @@ class SnapshotTests(unittest.TestCase):
                 '  <a href="#signal" onclick="toggleMenu()">Signal</a>\n'
                 '<div id="release"></div>\n'
                 '<section class="bio" id="bio"></section>\n'
-                '<section id="gallery"></section>\n'+build.ENDPOINT_MARKER);(p/"assets"/"signal-feed.js").write_text("/* preview */")
+                '<section id="gallery"></section>\n'
+                '<script src="assets/signal-feed.js" defer></script>\n'+build.ENDPOINT_MARKER);(p/"assets"/"signal-feed.js").write_text("/* preview */")
             (p/"CNAME").write_text("jlunamusic.com");(p/"worker"/"server.js").write_text("not public")
             (p/"signal-build"/"build.py").write_text("not public")
             subprocess.run(["git","init","-q"],cwd=p,check=True);subprocess.run(["git","add","."],cwd=p,check=True)
@@ -49,6 +50,10 @@ class SnapshotTests(unittest.TestCase):
             staged=(out/"index.html").read_text()
             self.assertIn('data-endpoint="assets/signal-feed.json"',staged)
             self.assertEqual(staged.count('<jluna-signal-feed'),1)
+            scripts=list((out/"assets").glob("signal-feed.*.js"))
+            self.assertEqual(len(scripts),1)
+            self.assertIn('src="assets/'+scripts[0].name+'"',staged)
+            self.assertEqual((out/"assets"/"signal-feed.js").read_bytes(), scripts[0].read_bytes())
             self.assertLess(staged.index('id="release"'),staged.index('<jluna-signal-feed'))
             self.assertLess(staged.index('<jluna-signal-feed'),staged.index('<section class="bio"'))
             self.assertLess(staged.index('href="#signal"'),staged.index('href="#bio"'))
