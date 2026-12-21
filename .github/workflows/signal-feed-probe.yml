@@ -1,4 +1,4 @@
-name: Signal Feed - GitHub-only unpublished preview
+name: Signal Feed - no-deploy layout verification
 on:
   push:
     branches:
@@ -15,24 +15,14 @@ jobs:
       - name: Check out exact reviewed draft
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          ref: e3258b04c565c69e40605c6ccb16f2c8fa703368
+          ref: 0b6615140e88a52d8064760dba1f4f3ea8346a23
           persist-credentials: false
       - name: Unit tests
         run: |
           node --check assets/signal-feed.js
           cd signal-build && python3 -m unittest -v test_build.py
-      - name: Build real Instagram preview (no deployment)
-        id: build
-        env:
-          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
-        run: python3 signal-build/build.py --preview --check-stories
+      - name: Verify complete website staging without credentials
+        run: |
+          python3 -c 'import pathlib,sys; sys.path.insert(0,"signal-build"); import build; p=pathlib.Path.cwd(); build.stage(p,p/"_site"); html=(p/"_site/index.html").read_text(); assert html.index("id=\"release\"") < html.index("<jluna-signal-feed") < html.index("<section class=\"bio\""); assert html.count("<jluna-signal-feed")==1'
       - name: Browser interaction smoke test
         run: python3 signal-build/smoke.py
-      - name: Save unpublished preview for owner (one day)
-        if: ${{ always() && steps.build.outcome == 'success' && !cancelled() }}
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
-        with:
-          name: jluna-signal-feed-live-preview
-          path: _preview/JLuna-Signal-Feed-Live-Preview.html
-          retention-days: 1
-          if-no-files-found: error
