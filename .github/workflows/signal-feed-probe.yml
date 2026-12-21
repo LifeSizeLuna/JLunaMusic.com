@@ -1,0 +1,36 @@
+name: Signal Feed connectivity probe
+on:
+  push:
+    branches:
+      - test/signal-feed-connectivity
+permissions: {}
+jobs:
+  reachability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe Meta without credentials
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, sys, urllib.request, urllib.error
+          url = 'https://graph.facebook.com/v27.0/17841400701106542/media?fields=id&limit=1'
+          try:
+              with urllib.request.urlopen(url, timeout=15) as r:
+                  status = r.status
+                  body = json.load(r)
+          except urllib.error.HTTPError as e:
+              status = e.code
+              try:
+                  body = json.load(e)
+              except Exception:
+                  body = {}
+          except Exception as e:
+              print('Meta network test failed:', type(e).__name__)
+              sys.exit(1)
+          code = (body.get('error') or {}).get('code')
+          print('Meta HTTP status:', status, '| Graph error code:', code if isinstance(code, int) else 'none')
+          if not (200 <= status < 300 or (status in (400, 401, 403) and isinstance(code, int))):
+              sys.exit(1)
+          print('Meta API reachable from runner. Authentication is intentionally omitted.')
+          PY
