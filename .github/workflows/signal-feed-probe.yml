@@ -78,13 +78,20 @@ jobs:
                       print(label + ': HTTP',r.status)
                       return r.status,json.load(r),r.headers.get('Access-Control-Allow-Origin')
               except urllib.error.HTTPError as e:
-                  print(label + ': HTTP',e.code)
-                  return e.code,None,None
+                  try:
+                      error_body = json.load(e)
+                  except Exception:
+                      error_body = {}
+                  marker = error_body.get('error') if isinstance(error_body,dict) else None
+                  known = {'Unauthorized','Origin not allowed','Feed unavailable','Feed temporarily unavailable','Snapshot is not newer','Snapshot storage unavailable','Invalid snapshot','Not found','Method not allowed','Body too large','Unsupported content type'}
+                  marker = marker if isinstance(marker,str) and marker in known else 'Unrecognized upstream response'
+                  print(label + ': HTTP',e.code,'| response:',marker)
+                  return e.code,{'marker':marker},None
               except Exception as e:
                   print(label + ': request failed',type(e).__name__)
                   return 0,None,None
-          status,_,_ = request_json('Unsigned sync test',endpoint+'/api/signal-sync','POST',b'{}',{'Content-Type':'application/json'})
-          if status!=401:
+          status,denied,_ = request_json('Unsigned sync test',endpoint+'/api/signal-sync','POST',b'{}',{'Content-Type':'application/json'})
+          if not ((status==401 and denied and denied.get('marker')=='Unauthorized') or (status==403 and denied and denied.get('marker')=='Origin not allowed')):
               print('Unsigned sync was not rejected as expected.')
               sys.exit(1)
           status,result,_ = request_json('Signed sync',endpoint+'/api/signal-sync','POST',snapshot,{'Content-Type':'application/json','X-Signal-Timestamp':stamp,'X-Signal-Signature':signature})
