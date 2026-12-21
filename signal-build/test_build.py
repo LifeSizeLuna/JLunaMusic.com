@@ -34,12 +34,25 @@ class SnapshotTests(unittest.TestCase):
     def test_stage_and_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=pathlib.Path(tmp);(p/"assets").mkdir();(p/"worker").mkdir();(p/"signal-build").mkdir()
-            (p/"index.html").write_text(build.ENDPOINT_MARKER);(p/"assets"/"signal-feed.js").write_text("/* preview */")
+            (p/"index.html").write_text(
+                '    <li><a href="#bio">About</a></li>\n'
+                '    <li><a href="#signal">Signal</a></li>\n'
+                '  <a href="#bio" onclick="toggleMenu()">About</a>\n'
+                '  <a href="#signal" onclick="toggleMenu()">Signal</a>\n'
+                '<div id="release"></div>\n'
+                '<section class="bio" id="bio"></section>\n'
+                '<section id="gallery"></section>\n'+build.ENDPOINT_MARKER);(p/"assets"/"signal-feed.js").write_text("/* preview */")
             (p/"CNAME").write_text("jlunamusic.com");(p/"worker"/"server.js").write_text("not public")
             (p/"signal-build"/"build.py").write_text("not public")
             subprocess.run(["git","init","-q"],cwd=p,check=True);subprocess.run(["git","add","."],cwd=p,check=True)
             out=p/"_site";build.stage(p,out)
-            self.assertIn('data-endpoint="assets/signal-feed.json"',(out/"index.html").read_text())
+            staged=(out/"index.html").read_text()
+            self.assertIn('data-endpoint="assets/signal-feed.json"',staged)
+            self.assertEqual(staged.count('<jluna-signal-feed'),1)
+            self.assertLess(staged.index('id="release"'),staged.index('<jluna-signal-feed'))
+            self.assertLess(staged.index('<jluna-signal-feed'),staged.index('<section class="bio"'))
+            self.assertLess(staged.index('href="#signal"'),staged.index('href="#bio"'))
+            self.assertIn('<section id="gallery"></section>',staged)
             self.assertEqual((out/"CNAME").read_text(),"jlunamusic.com")
             self.assertFalse((out/"worker").exists());self.assertFalse((out/"signal-build").exists())
             d={"version":1,"account":"jlunamusic","stories":[],"posts":[build.post(self.data)]}

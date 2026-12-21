@@ -131,6 +131,23 @@ def snapshot(token, check_stories=False):
     return {"version":1,"account":ACCOUNT,"updatedAt":now.isoformat().replace("+00:00","Z"),
             "availability":{"posts":True,"stories":False},"storyMode":"external","posts":posts,"stories":[]}
 
+def position_feed(html):
+    """Place the feed after the featured release and before the artist bio."""
+    anchor = '<section class="bio" id="bio">'
+    if html.count(ENDPOINT_MARKER)!=1 or html.count(anchor)!=1:
+        raise BuildError("Expected exactly one feed placeholder and artist bio")
+    feed = ENDPOINT_MARKER.replace('data-endpoint=""','data-endpoint="assets/signal-feed.json"')
+    html = html.replace("<!-- JLuna Signal Feed: configure the verified Worker endpoint before merging. -->\n", "").replace(ENDPOINT_MARKER, "").replace(anchor, feed + "\n\n" + anchor)
+    # Keep both navigation menus aligned with the new section order.
+    for signal, about in (
+        ('    <li><a href="#signal">Signal</a></li>\n', '    <li><a href="#bio">About</a></li>\n'),
+        ('  <a href="#signal" onclick="toggleMenu()">Signal</a>\n', '  <a href="#bio" onclick="toggleMenu()">About</a>\n'),
+    ):
+        if html.count(signal)!=1 or html.count(about)!=1:
+            raise BuildError("Expected unique Signal and About navigation links")
+        html = html.replace(signal, "").replace(about, signal + about)
+    return html
+
 def stage(repo, output):
     repo, output = repo.resolve(), output.resolve()
     if output.exists():
@@ -162,7 +179,7 @@ def stage(repo, output):
     html=index.read_text(encoding="utf-8")
     if html.count(ENDPOINT_MARKER)!=1:
         raise BuildError("Expected exactly one Signal Feed placeholder")
-    html=html.replace(ENDPOINT_MARKER,ENDPOINT_MARKER.replace('data-endpoint=""','data-endpoint="assets/signal-feed.json"'))
+    html=position_feed(html)
     index.write_text(html,encoding="utf-8")
     (output/".nojekyll").touch()
     print("Staged "+str(count)+" existing website files; custom domain configuration unchanged.")
@@ -187,7 +204,7 @@ def preview_html(repo, data_json, destination):
 <title>JLuna • Signal Feed Preview</title>
 <style>html,body{margin:0;background:#060504;color:#f0ede6;font-family:Arial,sans-serif}header{padding:20px clamp(18px,4vw,48px);border-bottom:1px solid #352b19;display:flex;justify-content:space-between;align-items:center;gap:16px}header strong{color:#c6a04b;letter-spacing:.18em}header span{color:#9c968c;font-size:12px}footer{text-align:center;color:#9c968c;padding:26px;font:12px Arial,sans-serif}</style>
 </head><body><header><strong>JLUNA</strong><span>UNPUBLISHED WEBSITE PREVIEW</span></header>
-<jluna-signal-feed id="signal"></jluna-signal-feed><footer>Snapshot captured during a verified Instagram build. Stories open in Instagram. This preview does not update automatically.</footer>
+<jluna-signal-feed id="signal"></jluna-signal-feed><footer>Snapshot captured during a verified Instagram build. This preview does not update automatically.</footer>
 <script id="snapshot" type="application/json">"""+safe_json+"""</script>
 <script>const data=document.getElementById("snapshot").textContent;document.getElementById("signal").setAttribute("data-endpoint",URL.createObjectURL(new Blob([data],{type:"application/json"})));</script>
 <script>"""+js+"""</script></body></html>"""

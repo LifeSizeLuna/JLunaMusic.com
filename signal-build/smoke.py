@@ -21,7 +21,7 @@ items=[{"id":str(i),"publishedAt":now,"caption":"Test card "+str(i),
        for i in range(1,9)]
 data={"version":1,"account":"jlunamusic","updatedAt":now,"availability":{"posts":True,"stories":False},
       "posts":items,"stories":[],"storyMode":"external"}
-test_script="""<script>
+test_script=r"""<script>
 (async()=>{
 const mark=(status)=>document.body.setAttribute("data-smoke",status);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -30,7 +30,8 @@ try {
  const f=document.getElementById("signal"), root=f.shadowRoot;
  for(let i=0;i<80&&root.querySelectorAll(".post").length===0;i++)await wait(50);
  assert(root.querySelectorAll(".post").length===6,"initial six cards");
- assert(root.querySelector("#story-slot a").href==="https://www.instagram.com/stories/jlunamusic/","Story link");
+ assert(!root.querySelector("#story-slot, .stories"),"no dedicated Stories panel");
+ assert(getComputedStyle(root.querySelector(".post-grid")).gridTemplateColumns.split(/\s+/).length===(innerWidth>900?3:2),"responsive post columns");
  assert(!root.querySelector("#more").hidden,"load-more visible");root.querySelector("#more").click();
  assert(root.querySelectorAll(".post").length===8,"load-more expands archive");
  root.querySelector('[data-filter="reel"]').click();
@@ -65,4 +66,4 @@ with tempfile.TemporaryDirectory() as tmp:
             m=re.search(r'<body[^>]*data-smoke="([^"]+)"',result.stdout)
             print("Browser smoke failed at "+size+": "+(m.group(1) if m else "no browser result"),file=sys.stderr)
             sys.exit(1)
-        print("Browser smoke passed at "+size+" (archive, filters, Story link, carousel, viewer, width).")
+        print("Browser smoke passed at "+size+" (archive, filters, full-width posts, carousel, viewer, width).")
