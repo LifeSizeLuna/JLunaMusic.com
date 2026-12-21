@@ -53,7 +53,7 @@ class SnapshotTests(unittest.TestCase):
             scripts=list((out/"assets").glob("signal-feed.*.js"))
             self.assertEqual(len(scripts),1)
             self.assertIn('src="assets/'+scripts[0].name+'"',staged)
-            self.assertFalse((out/"assets"/"signal-feed.js").exists())
+            self.assertEqual((out/"assets"/"signal-feed.js").read_bytes(), scripts[0].read_bytes())
             self.assertLess(staged.index('id="release"'),staged.index('<jluna-signal-feed'))
             self.assertLess(staged.index('<jluna-signal-feed'),staged.index('<section class="bio"'))
             self.assertLess(staged.index('href="#signal"'),staged.index('href="#bio"'))
