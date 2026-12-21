@@ -1,4 +1,4 @@
-name: Signal Feed authenticated read-only probe
+name: Signal Feed secured end-to-end sync test
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
         run: |
           python3 - <<'PY'
-          import json, os, sys, urllib.parse, urllib.request, urllib.error
+          import json, os, sys, time, hmac, hashlib, urllib.parse, urllib.request, urllib.error
           from collections import Counter
           token = os.environ.get('INSTAGRAM_ACCESS_TOKEN', '').strip()
           if not token:
@@ -64,5 +64,41 @@ jobs:
               return True
           success = counts('Posts/Reels', posts) & counts('Active stories', stories)
           print('All authenticated read-only checks passed.' if success else 'Authenticated read-only checks incomplete.')
-          sys.exit(0 if success else 1)
+          if not success:
+              sys.exit(1)
+          endpoint = 'https://jluna-signal-feed.jlunap89.workers.dev'
+          snapshot = json.dumps({'account':'jlunamusic','posts':posts['data'],'stories':stories['data']},ensure_ascii=True,separators=(',',':')).encode('utf-8')
+          stamp = str(int(time.time()*1000))
+          key = hmac.new(token.encode('utf-8'),b'JLUNA-SIGNAL-SYNC-KEY-v1',hashlib.sha256).digest()
+          signature = hmac.new(key,b'JLUNA-SIGNAL-SYNC-v1\n'+stamp.encode('ascii')+b'\n'+snapshot,hashlib.sha256).hexdigest()
+          def request_json(label, url, method='GET', data=None, headers=None):
+              request = urllib.request.Request(url,data=data,method=method,headers=headers or {})
+              try:
+                  with opener.open(request,timeout=20) as r:
+                      print(label + ': HTTP',r.status)
+                      return r.status,json.load(r),r.headers.get('Access-Control-Allow-Origin')
+              except urllib.error.HTTPError as e:
+                  print(label + ': HTTP',e.code)
+                  return e.code,None,None
+              except Exception as e:
+                  print(label + ': request failed',type(e).__name__)
+                  return 0,None,None
+          status,_,_ = request_json('Unsigned sync test',endpoint+'/api/signal-sync','POST',b'{}',{'Content-Type':'application/json'})
+          if status!=401:
+              print('Unsigned sync was not rejected as expected.')
+              sys.exit(1)
+          status,result,_ = request_json('Signed sync',endpoint+'/api/signal-sync','POST',snapshot,{'Content-Type':'application/json','X-Signal-Timestamp':stamp,'X-Signal-Signature':signature})
+          if status != 200 or not isinstance(result,dict) or result.get('ok') is not True:
+              print('Snapshot was not accepted.')
+              sys.exit(1)
+          print('Stored normalized snapshot:',result.get('posts'),'posts and',result.get('stories'),'stories')
+          for delay in (0,10,20,30,40):
+              if delay:
+                  time.sleep(delay)
+              status,feed,cors = request_json('Public feed read',endpoint+'/api/signal',headers={'Origin':'https://jlunamusic.com','Accept':'application/json'})
+              if status==200 and isinstance(feed,dict) and feed.get('version')==1 and feed.get('account')=='jlunamusic' and all(feed.get('availability',{}).get(x) is True for x in ('posts','stories')) and cors=='https://jlunamusic.com' and isinstance(feed.get('posts'),list) and isinstance(feed.get('stories'),list):
+                  print('Public feed verified:',len(feed['posts']),'posts and',len(feed['stories']),'active stories; correct website CORS.')
+                  sys.exit(0)
+          print('Public feed verification failed.')
+          sys.exit(1)
           PY
