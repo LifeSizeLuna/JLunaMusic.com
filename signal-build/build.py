@@ -186,7 +186,7 @@ def stage(repo, output):
     if html.count(script)!=1:
         raise BuildError("Expected exactly one Signal Feed script")
     versioned = "signal-feed." + hashlib.sha256(js.read_bytes()).hexdigest()[:16] + ".js"
-    js.rename(js.with_name(versioned))
+    shutil.copyfile(js, js.with_name(versioned))
     html = html.replace(script, 'src="assets/' + versioned + '"')
     index.write_text(html,encoding="utf-8")
     (output/".nojekyll").touch()
