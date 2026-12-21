@@ -1,36 +1,68 @@
-name: Signal Feed connectivity probe
+name: Signal Feed authenticated read-only probe
 on:
   push:
     branches:
       - test/signal-feed-connectivity
 permissions: {}
 jobs:
-  reachability:
+  authenticated-read:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment: signal-feed-test
     steps:
-      - name: Probe Meta without credentials
+      - name: Verify artist, posts and active stories without recording responses
         shell: bash
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
         run: |
           python3 - <<'PY'
-          import json, sys, urllib.request, urllib.error
-          url = 'https://graph.facebook.com/v27.0/17841400701106542/media?fields=id&limit=1'
-          try:
-              with urllib.request.urlopen(url, timeout=15) as r:
-                  status = r.status
-                  body = json.load(r)
-          except urllib.error.HTTPError as e:
-              status = e.code
+          import json, os, sys, urllib.parse, urllib.request, urllib.error
+          from collections import Counter
+          token = os.environ.get('INSTAGRAM_ACCESS_TOKEN', '').strip()
+          if not token:
+              print('Encrypted test credential not available.')
+              sys.exit(1)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          base = 'https://graph.facebook.com/v27.0/17841400701106542'
+          def fetch(label, path, fields, limit=None):
+              query = {'fields': fields}
+              if limit is not None:
+                  query['limit'] = str(limit)
+              request = urllib.request.Request(base+path+'?'+urllib.parse.urlencode(query),headers={'Authorization': 'Bearer '+token, 'Accept': 'application/json'})
               try:
-                  body = json.load(e)
-              except Exception:
-                  body = {}
-          except Exception as e:
-              print('Meta network test failed:', type(e).__name__)
+                  with opener.open(request, timeout=25) as r:
+                      result = json.load(r)
+                      print(label + ': HTTP', r.status)
+                      return result
+              except urllib.error.HTTPError as e:
+                  try:
+                      code = (json.load(e).get('error') or {}).get('code')
+                  except Exception:
+                      code = None
+                  print(label + ': HTTP', e.code, '| Graph error code:', code if isinstance(code,int) else 'unknown')
+              except Exception as e:
+                  print(label + ': network or parse failure', type(e).__name__)
+              return None
+          artist = fetch('Artist', '', 'id,username')
+          if not artist or artist.get('username','').lower() != 'jlunamusic' or artist.get('id') != '17841400701106542':
+              print('Correct Instagram artist identity not confirmed.')
               sys.exit(1)
-          code = (body.get('error') or {}).get('code')
-          print('Meta HTTP status:', status, '| Graph error code:', code if isinstance(code, int) else 'none')
-          if not (200 <= status < 300 or (status in (400, 401, 403) and isinstance(code, int))):
-              sys.exit(1)
-          print('Meta API reachable from runner. Authentication is intentionally omitted.')
+          print('Confirmed authorized artist: @jlunamusic')
+          posts = fetch('Posts/Reels', '/media', 'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,children{id,media_type,media_url,thumbnail_url}', 12)
+          stories = fetch('Stories', '/stories', 'id,media_type,media_url,thumbnail_url,timestamp', 20)
+          allowed = {'IMAGE','VIDEO','CAROUSEL_ALBUM'}
+          def counts(label, payload):
+              if not isinstance(payload, dict) or not isinstance(payload.get('data'),list):
+                  print(label + ': invalid response')
+                  return False
+              items = payload['data']
+              types = Counter(item.get('media_type') if item.get('media_type') in allowed else 'OTHER' for item in items if isinstance(item,dict))
+              print(label + ':', len(items), 'items; types:', dict(types))
+              return True
+          success = counts('Posts/Reels', posts) & counts('Active stories', stories)
+          print('All authenticated read-only checks passed.' if success else 'Authenticated read-only checks incomplete.')
+          sys.exit(0 if success else 1)
           PY
