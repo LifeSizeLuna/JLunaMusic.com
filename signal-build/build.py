@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -180,6 +181,13 @@ def stage(repo, output):
     if html.count(ENDPOINT_MARKER)!=1:
         raise BuildError("Expected exactly one Signal Feed placeholder")
     html=position_feed(html)
+    # Content-address the component so cached older releases cannot reappear.
+    script = 'src="assets/signal-feed.js"'
+    if html.count(script)!=1:
+        raise BuildError("Expected exactly one Signal Feed script")
+    versioned = "signal-feed." + hashlib.sha256(js.read_bytes()).hexdigest()[:16] + ".js"
+    js.rename(js.with_name(versioned))
+    html = html.replace(script, 'src="assets/' + versioned + '"')
     index.write_text(html,encoding="utf-8")
     (output/".nojekyll").touch()
     print("Staged "+str(count)+" existing website files; custom domain configuration unchanged.")
