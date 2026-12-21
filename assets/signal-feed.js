@@ -2,7 +2,8 @@
 (() => {
   "use strict";
   const IG = "https://www.instagram.com/jlunamusic/";
-  const refreshMs = 120000;
+  const STORIES_URL = "https://www.instagram.com/stories/jlunamusic/";
+  const refreshMs = 120000, STORY_FRESH_MS=30*60*1000, POST_FRESH_MS=12*60*60*1000;
   const template = document.createElement("template");
   template.innerHTML = `
     <style>
@@ -23,7 +24,7 @@
     .story-progress{position:absolute;z-index:2;top:15px;left:15px;right:15px;display:flex;gap:4px}.story-progress i{height:2px;flex:1;background:#fff7}.story-progress i.done{background:var(--gold)}
     .story-top{position:absolute;z-index:2;top:30px;left:15px;right:15px;display:flex;justify-content:space-between;text-shadow:0 1px 8px #000;color:var(--white)}.story-tag{font:.64rem var(--mono);letter-spacing:.13em;color:var(--gold)}
     .story-info{position:absolute;bottom:20px;left:18px;right:18px;z-index:2}.story-info h4{font:400 2.2rem/1 var(--display);letter-spacing:.05em;margin:9px 0 8px}.story-action{color:var(--gold)}
-    .story-empty{aspect-ratio:9/13.5;border:1px solid var(--line);background:radial-gradient(ellipse at 50% 45%,#211908,#080706 65%);display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:28px;gap:12px}.story-empty .radar{width:63px;height:63px;border:1px solid #96763d;border-radius:50%;position:relative;opacity:.8;margin-bottom:12px;display:grid;place-items:center}.radar:before{content:"";width:42px;height:42px;border:1px solid #594621;border-radius:50%;position:absolute}.radar:after{content:"";width:20px;height:20px;border:1px solid var(--gold);border-radius:50%;position:absolute}.story-empty h4{font:400 1.9rem/1 var(--display);letter-spacing:.07em}.story-empty p{font-size:.84rem;color:var(--dim);line-height:1.5;max-width:22ch}
+    .story-empty{aspect-ratio:9/13.5;border:1px solid var(--line);background:radial-gradient(ellipse at 50% 45%,#211908,#080706 65%);display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:28px;gap:12px}.story-empty .radar{width:63px;height:63px;border:1px solid #96763d;border-radius:50%;position:relative;opacity:.8;margin-bottom:12px;display:grid;place-items:center}.radar:before{content:"";width:42px;height:42px;border:1px solid #594621;border-radius:50%;position:absolute}.radar:after{content:"";width:20px;height:20px;border:1px solid var(--gold);border-radius:50%;position:absolute}.story-empty .ig-btn{margin-top:8px;white-space:normal;text-align:center}.story-empty h4{font:400 1.9rem/1 var(--display);letter-spacing:.07em}.story-empty p{font-size:.84rem;color:var(--dim);line-height:1.5;max-width:22ch}
     .filters{display:flex;gap:3px;align-items:center}.filter{font:10px var(--mono);letter-spacing:.08em;color:var(--dim);text-transform:uppercase;padding:7px 9px;white-space:nowrap;border:1px solid transparent}.filter[aria-pressed="true"]{color:var(--gold);border-color:var(--line);background:#161108}.filter:hover{color:var(--gold)}
     .post-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.post{position:relative;width:100%;aspect-ratio:1.35;padding:0;text-align:left;overflow:hidden;border:1px solid #292318;background:#13100a}.post .media-cover{filter:brightness(.91)}.post:hover .media-cover{filter:brightness(1.12)}
     .post-type{position:absolute;z-index:2;top:12px;left:12px;padding:6px 8px;background:#080806e8;color:var(--gold);font:10px var(--mono);letter-spacing:.12em;text-transform:uppercase}.post-info{position:absolute;z-index:2;left:13px;right:13px;bottom:13px;display:flex;justify-content:space-between;align-items:end;gap:9px}.post-info h4{font:400 clamp(1.35rem,2.2vw,1.85rem)/1.03 var(--display);letter-spacing:.04em;text-transform:uppercase;overflow-wrap:anywhere}.post-info p{font:.58rem var(--mono);margin-top:6px;color:#c6bda9;letter-spacing:.08em}.open-icon{color:var(--gold);font-size:1.2rem}
@@ -73,7 +74,7 @@
     el.addEventListener("error",()=>el.replaceWith(fallback()),{once:true});return el;
   }
   class SignalFeed extends HTMLElement{
-    constructor(){super();this.attachShadow({mode:"open"}).append(template.content.cloneNode(true));this.posts=[];this.stories=[];this.availability={posts:false,stories:false};this.filter="all";this.limit=6;this.viewerItems=[];this.index=0;this.slide=0;this.timer=null;this.expiryTimer=null;this.controller=null;this.q=s=>this.shadowRoot.querySelector(s);}
+    constructor(){super();this.attachShadow({mode:"open"}).append(template.content.cloneNode(true));this.posts=[];this.stories=[];this.availability={posts:false,stories:false};this.storyMode="external";this.snapshotTime=0;this.filter="all";this.limit=6;this.viewerItems=[];this.index=0;this.slide=0;this.timer=null;this.expiryTimer=null;this.controller=null;this.q=s=>this.shadowRoot.querySelector(s);}
     connectedCallback(){
       if(this._bound)return;this._bound=true;
       this.q(".filters").addEventListener("click",e=>{const b=e.target.closest("[data-filter]");if(!b)return;this.filter=b.dataset.filter;this.limit=6;this.shadowRoot.querySelectorAll("[data-filter]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));this.renderArchive()});
@@ -92,20 +93,37 @@
       if(this.controller)return;
       this.controller=new AbortController();const timeout=setTimeout(()=>this.controller?.abort(),15000);
       try{
-        const response=await fetch(endpoint,{signal:this.controller.signal,credentials:"omit",headers:{Accept:"application/json"}});
+        const response=await fetch(endpoint,{signal:this.controller.signal,credentials:"omit",cache:"no-store",headers:{Accept:"application/json"}});
         if(!response.ok)throw Error("Feed unavailable");
         const d=await response.json();
         if(d.version!==1||d.account!=="jlunamusic"||!Array.isArray(d.posts)||!Array.isArray(d.stories))throw Error("Unexpected response");
-        this.availability={posts:d.availability?.posts===true,stories:d.availability?.stories===true};
-        this.posts=this.availability.posts?d.posts:[];this.stories=this.availability.stories?d.stories:[];
-        this.q("#updated").textContent="Updated "+new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}).format(new Date(d.updatedAt));
-      }catch{this.availability={posts:false,stories:false};this.posts=[];this.stories=[];this.q("#updated").textContent=""}
+        const updated=Date.parse(d.updatedAt), age=Date.now()-updated;
+        if(!Number.isFinite(updated)||age < -5*60*1000)throw Error("Invalid snapshot time");
+        this.snapshotTime=updated;this.storyMode=d.storyMode==="mirror"?"mirror":"external";
+        this.availability={posts:d.availability?.posts===true&&age<POST_FRESH_MS,stories:d.availability?.stories===true&&age<STORY_FRESH_MS};
+        this.posts=this.availability.posts?d.posts:[];this.stories=this.storyMode==="mirror"&&this.availability.stories?d.stories:[];
+        this.q("#updated").textContent=this.availability.posts?"Updated "+new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(updated):"";
+      }catch{this.availability={posts:false,stories:false};this.snapshotTime=0;this.posts=[];this.stories=[];this.q("#updated").textContent=""}
       finally{clearTimeout(timeout);this.controller=null}
       this.expireStories();this.renderArchive();
     }
-    expireStories(){clearTimeout(this.expiryTimer);this.stories=this.stories.filter(s=>Date.parse(s.expiresAt)>Date.now());const current=this.viewerItems[this.index];if(this.kind==="story"&&this.q("dialog").open&&current&&Date.parse(current.expiresAt)<=Date.now())this.q("dialog").close();this.renderStories();if(this.stories.length){const next=Math.min(...this.stories.map(s=>Date.parse(s.expiresAt)));this.expiryTimer=setTimeout(()=>this.expireStories(),Math.max(10,next-Date.now()+25))}}
+    expireStories(){
+      clearTimeout(this.expiryTimer);const now=Date.now(),fresh=this.snapshotTime+STORY_FRESH_MS>now;
+      if(!fresh)this.availability.stories=false;
+      this.stories=fresh?this.stories.filter(s=>Date.parse(s.expiresAt)>now):[];
+      const current=this.viewerItems[this.index];
+      if(this.kind==="story"&&this.q("dialog").open&&(!current||!this.stories.some(s=>s.id===current.id)))this.q("dialog").close();
+      this.renderStories();
+      if(this.stories.length){const next=Math.min(this.snapshotTime+STORY_FRESH_MS,...this.stories.map(s=>Date.parse(s.expiresAt)));this.expiryTimer=setTimeout(()=>this.expireStories(),Math.max(10,next-now+25))}
+    }
     renderStories(){
-      const slot=this.q("#story-slot");slot.replaceChildren();const count=this.stories.length;this.q("#story-count").textContent=this.availability.stories?String(count).padStart(2,"0")+" STORIES":"";
+      const slot=this.q("#story-slot");slot.replaceChildren();const count=this.stories.length;this.q("#story-count").textContent=this.storyMode==="mirror"&&this.availability.stories?String(count).padStart(2,"0")+" STORIES":"ON INSTAGRAM";
+      if(this.storyMode==="external"){
+        this.status(this.availability.posts?"Archive connected":this.getAttribute("data-endpoint")?"Signal temporarily unavailable":"Feed connection pending",this.availability.posts);
+        const card=element("div","story-empty");
+        const open=element("a","ig-btn","View Stories ↗");open.href=STORIES_URL;open.target="_blank";open.rel="noopener noreferrer";
+        card.append(element("div","radar"),element("h4","","LIVE TRANSMISSIONS"),element("p","","Follow the latest moments directly on Instagram."),open);slot.append(card);return;
+      }
       if(count){
         this.status(count+" active transmission"+(count===1?"":"s"),true);
         const active=this.stories[0];const b=element("button","story-card");b.type="button";b.setAttribute("aria-label","Open "+count+" active Instagram "+(count===1?"Story":"Stories"));
@@ -114,7 +132,7 @@
         const info=element("div","story-info");info.append(element("span","story-tag",String(count).padStart(2,"0")+" ACTIVE"),element("h4","","CURRENT TRANSMISSIONS"),element("span","story-action mono","OPEN STORY ↗"));b.append(preview(active),progress,top,info);b.addEventListener("click",()=>this.open(this.stories,0,"story",b));slot.append(b);
       }else{
         if(this.availability.stories)this.status("No active transmissions");else if(this.availability.posts)this.status("Stories temporarily unavailable");else if(this.getAttribute("data-endpoint"))this.status("Signal temporarily unavailable");
-        const empty=element("div","story-empty");empty.append(element("div","radar"),element("h4","",this.availability.stories?"AWAITING NEXT TRANSMISSION":"STORIES UNAVAILABLE"),element("p","",this.availability.stories?"New Stories appear here when the signal returns.":"Check @jlunamusic on Instagram for the latest Stories."));slot.append(empty);
+        const empty=element("div","story-empty");empty.append(element("div","radar"),element("h4","",this.availability.stories?"AWAITING NEXT TRANSMISSION":"STORIES UNAVAILABLE"),element("p","",this.availability.stories?"New Stories appear here when the signal returns.":"Check @jlunamusic on Instagram for the latest Stories."));const open=element("a","ig-btn","View Stories ↗");open.href=STORIES_URL;open.target="_blank";open.rel="noopener noreferrer";empty.append(open);slot.append(empty);
       }
     }
     renderArchive(){
@@ -128,12 +146,12 @@
       this.q("#more").hidden=visible.length<=this.limit;
       this.q("#archive-note").textContent=this.availability.posts?(Math.min(visible.length,this.limit)+" of "+visible.length+" recent transmissions"):"";
     }
-    open(list,i,kind,opener){this.viewerItems=list;this.index=i;this.slide=0;this.kind=kind;this.opener=opener;this.renderViewer();this.q("dialog").showModal();this.q(".close").focus()}
+    open(list,i,kind,opener){if(kind==="story"&&(!list[i]||Date.parse(list[i].expiresAt)<=Date.now()||this.snapshotTime+STORY_FRESH_MS<=Date.now())){this.expireStories();return}this.viewerItems=list;this.index=i;this.slide=0;this.kind=kind;this.opener=opener;this.renderViewer();this.q("dialog").showModal();this.q(".close").focus()}
     go(dir){const n=this.index+dir;if(n>=0&&n<this.viewerItems.length){this.index=n;this.slide=0;this.renderViewer()}}
     changeSlide(dir){const p=this.viewerItems[this.index];const n=this.slide+dir;if(n>=0&&n<(p.children?.length||0)){this.slide=n;this.renderViewer()}}
     renderViewer(){
       const p=this.viewerItems[this.index];if(!p)return;
-      const story=this.kind==="story";if(story&&Date.parse(p.expiresAt)<=Date.now()){this.q("dialog").close();return}
+      const story=this.kind==="story";if(story&&(Date.parse(p.expiresAt)<=Date.now()||this.snapshotTime+STORY_FRESH_MS<=Date.now()||!this.stories.some(s=>s.id===p.id))){this.q("dialog").close();return}
       const album=!story&&p.children?.length>0;
       this.q("#viewer-media").replaceChildren(fullMedia(album?p.children[this.slide]:p));
       this.q("#viewer-kind").textContent=story?"Story / 24H":type(p);
@@ -143,7 +161,7 @@
       this.q("#viewer-prev").disabled=this.index===0;this.q("#viewer-next").disabled=this.index===this.viewerItems.length-1;
       this.q(".album-nav").hidden=!album;this.q("#album-count").hidden=!album;
       if(album){this.q("#album-count").textContent="Slide "+(this.slide+1)+" / "+p.children.length;this.q("#slide-prev").disabled=this.slide===0;this.q("#slide-next").disabled=this.slide===p.children.length-1}
-      this.q("#viewer-link").href=story?IG:permalink(p.permalink);
+      this.q("#viewer-link").href=story?STORIES_URL:permalink(p.permalink);
     }
   }
   if(!customElements.get("jluna-signal-feed"))customElements.define("jluna-signal-feed",SignalFeed);
