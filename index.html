@@ -959,6 +959,7 @@
     <li><a href="#music">Music</a></li>
     <li><a href="#gallery">Photos</a></li>
     <li><a href="#video">Video</a></li>
+    <li><a href="#signal">Signal</a></li>
     <li><a href="#contact">Contact</a></li>
   </ul>
   <div class="hamburger" id="hamburger" onclick="toggleMenu()">
@@ -972,6 +973,7 @@
   <a href="#music" onclick="toggleMenu()">Music</a>
   <a href="#gallery" onclick="toggleMenu()">Photos</a>
   <a href="#video" onclick="toggleMenu()">Video</a>
+  <a href="#signal" onclick="toggleMenu()">Signal</a>
   <a href="#release" onclick="toggleMenu()">Release</a>
   <a href="#contact" onclick="toggleMenu()">Contact</a>
 </div>
@@ -1171,6 +1173,8 @@
 
 
 
+<!-- JLuna Signal Feed: configure the verified Worker endpoint before merging. -->
+<jluna-signal-feed id="signal" data-endpoint=""></jluna-signal-feed>
 <div class="newsletter-wrap" id="newsletter">
   <div class="newsletter-inner">
     <h2 class="newsletter-heading">Enter The Frequency</h2>
@@ -1366,5 +1370,6 @@ document.querySelectorAll('a, button, .btn-primary, .btn-ghost, .gallery-item').
 });
 </script>
 
+<script src="assets/signal-feed.js" defer></script>
 </body>
 </html>
