@@ -132,6 +132,56 @@ def snapshot(token, check_stories=False):
     return {"version":1,"account":ACCOUNT,"updatedAt":now.isoformat().replace("+00:00","Z"),
             "availability":{"posts":True,"stories":False},"storyMode":"external","posts":posts,"stories":[]}
 
+def normalize_published_snapshot(data):
+    """Revalidate only the previously public, posts-only snapshot, never its credentials."""
+    if (not isinstance(data, dict) or data.get("version") != 1
+        or data.get("account") != ACCOUNT or data.get("stories") != []
+        or data.get("storyMode") != "external"
+        or data.get("availability") != {"posts": True, "stories": False}
+        or not isinstance(data.get("posts"), list) or len(data["posts"]) > LIMIT):
+        raise BuildError("Previous public snapshot did not match the expected schema")
+    updated = iso(data.get("updatedAt"))
+    now = dt.datetime.now(UTC)
+    if not updated or dt.datetime.fromisoformat(updated.replace("Z","+00:00")) > now + dt.timedelta(minutes=5):
+        raise BuildError("Previous snapshot had an invalid update timestamp")
+
+    def raw_media(item):
+        if not isinstance(item, dict):
+            return {}
+        return {"id": item.get("id"), "media_type": item.get("mediaType"),
+                "media_url": item.get("mediaUrl"), "thumbnail_url": item.get("thumbnailUrl")}
+
+    posts = []
+    for item in data["posts"]:
+        if not isinstance(item, dict) or not isinstance(item.get("children"), list):
+            raise BuildError("Previous snapshot had an invalid post")
+        raw = raw_media(item)
+        raw.update({"timestamp": item.get("publishedAt"), "caption": item.get("caption"),
+                    "media_product_type": item.get("productType"), "permalink": item.get("permalink"),
+                    "children": {"data": [raw_media(c) for c in item["children"][:20]]}})
+        cleaned = post(raw)
+        if not cleaned or dt.datetime.fromisoformat(cleaned["publishedAt"].replace("Z","+00:00")) > now + dt.timedelta(minutes=5):
+            raise BuildError("Previous snapshot had an invalid post timestamp or identity")
+        posts.append(cleaned)
+    posts.sort(key=lambda p: p["publishedAt"], reverse=True)
+    return {"version": 1, "account": ACCOUNT, "updatedAt": updated,
+            "availability": {"posts": True, "stories": False}, "storyMode": "external",
+            "posts": posts, "stories": []}
+
+def previous_public_snapshot():
+    """Retrieve only the existing same-site public archive; no token is ever sent."""
+    request = urllib.request.Request("https://jlunamusic.com/assets/signal-feed.json",
+                                     headers={"Accept": "application/json", "Cache-Control": "no-cache"})
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
+            raw = response.read(4*1024*1024+1)
+            if len(raw) > 4*1024*1024:
+                raise BuildError("Previous public snapshot exceeds safe limit")
+            data = json.loads(raw)
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise BuildError("Previous public snapshot could not be retrieved ("+type(exc).__name__+")") from None
+    return normalize_published_snapshot(data)
+
 def position_feed(html):
     """Place the feed after the featured release and before the artist bio."""
     anchor = '<section class="bio" id="bio">'
@@ -224,14 +274,24 @@ def main():
     parser.add_argument("--output",default="_site")
     parser.add_argument("--preview",action="store_true")
     parser.add_argument("--check-stories",action="store_true")
+    parser.add_argument("--allow-previous-public-feed",action="store_true",help="On authorization failure only, retain the existing public snapshot for website changes")
     args=parser.parse_args()
+    # The production workflow already runs only on main. Website changes and
+    # manual deployments may preserve the last public archive; scheduled refreshes may not.
+    allow_previous = args.allow_previous_public_feed or os.environ.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch")
     repo=Path.cwd()
     token=os.environ.pop("INSTAGRAM_ACCESS_TOKEN","").strip()
     if not token:
         raise BuildError("Encrypted Instagram credential not available")
     out=repo/args.output
     stage(repo,out)
-    data=snapshot(token,args.check_stories)
+    try:
+        data=snapshot(token,args.check_stories)
+    except BuildError as exc:
+        if not allow_previous or args.check_stories or str(exc) not in ("Artist HTTP 401", "Artist HTTP 403", "Posts/Reels HTTP 401", "Posts/Reels HTTP 403"):
+            raise
+        data=previous_public_snapshot()
+        print("::warning::Instagram authorization failed; website change uses the previous public snapshot with its original update timestamp. Scheduled refresh remains strict.")
     content=write_snapshot(out,data,token)
     if args.preview:
         preview_html(repo,content,repo/"_preview")
