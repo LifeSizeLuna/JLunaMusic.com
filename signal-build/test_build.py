@@ -52,10 +52,16 @@ class SnapshotTests(unittest.TestCase):
         with patch.object(build,"stage"), patch.object(build,"write_snapshot"), patch.object(build,"previous_public_snapshot",return_value=d) as cached, patch.object(build,"snapshot",side_effect=build.BuildError("Artist HTTP 401")), patch.dict(build.os.environ,{"INSTAGRAM_ACCESS_TOKEN":"test-token","GITHUB_EVENT_NAME":"push"}), patch.object(build.sys,"argv",["build.py"]):
             build.main()
             cached.assert_called_once()
-        for args,error in ((["build.py"],"Artist HTTP 401"),(["build.py","--allow-previous-public-feed"],"Authorized artist identity did not match"),(["build.py","--allow-previous-public-feed","--check-stories"],"Artist HTTP 401")):
+        for args,error in ((["build.py"],"Authorized artist identity did not match"),(["build.py"],"Artist HTTP 500"),(["build.py","--allow-previous-public-feed"],"Authorized artist identity did not match"),(["build.py","--allow-previous-public-feed","--check-stories"],"Artist HTTP 401")):
             with patch.object(build,"stage"), patch.object(build,"write_snapshot"), patch.object(build,"previous_public_snapshot") as cached, patch.object(build,"snapshot",side_effect=build.BuildError(error)), patch.dict(build.os.environ,{"INSTAGRAM_ACCESS_TOKEN":"test-token","GITHUB_EVENT_NAME":"schedule"}), patch.object(build.sys,"argv",args):
                 with self.assertRaises(build.BuildError): build.main()
                 cached.assert_not_called()
+    def test_scheduled_auth_failure_skips_publish(self):
+        for error in ("Artist HTTP 401", "Artist HTTP 403", "Posts/Reels HTTP 401", "Posts/Reels HTTP 403"):
+            with patch.object(build,"stage"), patch.object(build,"write_snapshot") as write, patch.object(build,"previous_public_snapshot") as cached, patch.object(build,"snapshot",side_effect=build.BuildError(error)), patch.dict(build.os.environ,{"INSTAGRAM_ACCESS_TOKEN":"test-token","GITHUB_EVENT_NAME":"schedule"}), patch.object(build.sys,"argv",["build.py"]):
+                self.assertIs(build.main(), False)
+                cached.assert_not_called()
+                write.assert_not_called()
     def test_stage_and_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=pathlib.Path(tmp);(p/"assets").mkdir();(p/"worker").mkdir();(p/"signal-build").mkdir()

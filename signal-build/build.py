@@ -276,8 +276,8 @@ def main():
     parser.add_argument("--check-stories",action="store_true")
     parser.add_argument("--allow-previous-public-feed",action="store_true",help="On authorization failure only, retain the existing public snapshot for website changes")
     args=parser.parse_args()
-    # The production workflow already runs only on main. Website changes and
-    # manual deployments may preserve the last public archive; scheduled refreshes may not.
+    # Website deployments may preserve the last public archive. Scheduled runs
+    # must not publish stale data; known authorization failures skip deployment.
     allow_previous = args.allow_previous_public_feed or os.environ.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch")
     repo=Path.cwd()
     token=os.environ.pop("INSTAGRAM_ACCESS_TOKEN","").strip()
@@ -288,10 +288,14 @@ def main():
     try:
         data=snapshot(token,args.check_stories)
     except BuildError as exc:
+        if (os.environ.get("GITHUB_EVENT_NAME") == "schedule" and not args.check_stories
+            and not args.allow_previous_public_feed and str(exc) in ("Artist HTTP 401", "Artist HTTP 403", "Posts/Reels HTTP 401", "Posts/Reels HTTP 403")):
+            print("::warning::Instagram authorization rejected. Scheduled refresh skipped; existing deployment remains unchanged. Renew the Instagram access token.")
+            return False
         if not allow_previous or args.check_stories or str(exc) not in ("Artist HTTP 401", "Artist HTTP 403", "Posts/Reels HTTP 401", "Posts/Reels HTTP 403"):
             raise
         data=previous_public_snapshot()
-        print("::warning::Instagram authorization failed; website change uses the previous public snapshot with its original update timestamp. Scheduled refresh remains strict.")
+        print("::warning::Instagram authorization failed; website change uses the previous public snapshot with its original update timestamp. Scheduled refreshes never publish the stale snapshot.")
     content=write_snapshot(out,data,token)
     if args.preview:
         preview_html(repo,content,repo/"_preview")
@@ -299,7 +303,8 @@ def main():
 
 if __name__=="__main__":
     try:
-        main()
+        if main() is False:
+            sys.exit(78)  # Scheduled authorization failure; handled by workflow.
     except BuildError as exc:
         print("Build failed:",str(exc),file=sys.stderr)
         sys.exit(1)
